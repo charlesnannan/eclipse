@@ -1,22 +1,37 @@
+# Publishing the demo requires a custom GitHub Actions workflow.
+# The assembly step gathers everything the browser needs into _site,
+# then GitHub Pages publishes that directory as the static website.
+
+# Workflow syntax: https://docs.github.com/en/actions/reference/workflows-and-actions
+# GitHub Actions (actions/*): https://github.com/actions
+
 name: Deploy Eclipse demo
 
 on:
   push:
     branches: [main]
-  workflow_dispatch:
 
+# GitHub cancels an active run in this group when a newer run is queued,
+# so a new push can proceed without waiting for the older run to finish.
 concurrency:
   group: pages
-  cancel-in-progress: false
+  cancel-in-progress: true
 
+# Splitting the jobs gives deployment permissions only to the job that publishes.
 jobs:
   build:
     runs-on: ubuntu-latest
     permissions:
+      # This permission lets checkout read the repository. Creating _site writes
+      # to the runner's local filesystem, which is separate from repository access.
       contents: read
     steps:
+      # Checkout fetches the triggering revision into the runner's workspace.
+      # https://github.com/actions/checkout/tree/v7
       - uses: actions/checkout@v7
         with:
+          # Checkout uses GitHub's automatic GITHUB_TOKEN. Later steps need no
+          # authenticated Git commands, so checkout clears its Git credentials before they run.
           persist-credentials: false
       - uses: actions/setup-node@v7
         with:
@@ -25,6 +40,8 @@ jobs:
       - run: npm run build
 
       - name: Assemble the demo site
+        # _site is Jekyll's conventional output directory and the upload action's default.
+        # LICENSE accompanies the bundle because Pages publishes a separate copy.
         run: |
           mkdir -p _site/dist _site/vendor/@lit
           cp -R demo/. _site/
@@ -33,20 +50,26 @@ jobs:
           cp -R node_modules/lit node_modules/lit-element node_modules/lit-html _site/vendor/
           cp -R node_modules/@lit/reactive-element _site/vendor/@lit/
 
+      # The upload action packages the site so the deployment job can retrieve it.
       - uses: actions/upload-pages-artifact@v4
         with:
           path: _site
 
+  # https://github.com/actions/deploy-pages/tree/v5
   deploy:
     needs: build
     runs-on: ubuntu-latest
+    # This job gets the permissions it needs to publish to Pages.
     permissions:
       pages: write
       id-token: write
     environment:
+      # GitHub recommends this environment for Pages deployment history and rules.
       name: github-pages
+      # The environment's deployment record shows the URL returned by deploy-pages.
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - name: Deploy to GitHub Pages
+        # This ID lets steps.deployment.outputs.page_url refer to this step.
         id: deployment
         uses: actions/deploy-pages@v5
